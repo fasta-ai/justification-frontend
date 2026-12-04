@@ -68,6 +68,29 @@ type PreviewSampleInfo = {
   unmatchedOmitted: number;
   issuesShown: number;
   issuesOmitted: number;
+  conflictsShown?: number;
+  conflictsOmitted?: number;
+  blanksShown?: number;
+  blanksOmitted?: number;
+};
+
+type DecisionConflict = {
+  excelRowNumber: number;
+  caseId: string;
+  matchKey: MatchKey;
+  officialStatus: string;
+  reasons: string[];
+  accessQ12a: string | null;
+  accessJustification: string | null;
+  officialJustification: string | null;
+};
+
+type BlankJustificationRow = {
+  excelRowNumber: number;
+  caseId: string;
+  matchKey: MatchKey;
+  officialStatus?: string;
+  openPath: string;
 };
 
 type PreviewResult = {
@@ -77,6 +100,8 @@ type PreviewResult = {
   acceptedRows: AcceptedRow[];
   unmatchedRows: IssueRow[];
   issueRows: IssueRow[];
+  decisionConflicts?: DecisionConflict[];
+  blankJustifications?: BlankJustificationRow[];
   summary: {
     totalDataRows: number;
     accepted: number;
@@ -85,6 +110,8 @@ type PreviewResult = {
     wouldUpdate?: number;
     unchanged?: number;
     skipped?: number;
+    decisionConflicts?: number;
+    blankJustifications?: number;
   };
   sample?: PreviewSampleInfo;
 };
@@ -164,6 +191,8 @@ function previewSummaryText(preview: PreviewResult): string {
     preview.summary.skipped != null
       ? ` (${preview.summary.skipped} will be skipped)`
       : "";
+  const conflicts = preview.summary.decisionConflicts ?? preview.decisionConflicts?.length ?? 0;
+  const blanks = preview.summary.blankJustifications ?? preview.blankJustifications?.length ?? 0;
   return (
     `Format accepted from ${preview.sourceFileName} (sheet ${preview.sheetName}). ` +
     `All ${total} row${total === 1 ? "" : "s"} were checked: ` +
@@ -172,8 +201,37 @@ function previewSummaryText(preview: PreviewResult): string {
     `${unchanged} unchanged, ` +
     `${preview.summary.unmatched} unmatched, ` +
     `${preview.summary.issues} with row-level issues${skipped}. ` +
+    `${conflicts} decided-case wording conflict${conflicts === 1 ? "" : "s"} to review, ` +
+    `${blanks} still blank for justification. ` +
+    `Access fills official fields only when Access has a real value; placeholders like /, NIL, and NA are treated as blank. Official Approve/Reject is not changed. ` +
     `No data has been written yet.`
   );
+}
+
+function downloadBlankJustificationsCsv(rows: BlankJustificationRow[]) {
+  const header = ["excelRowNumber", "caseId", "Ref", "Tranche", "EB_RM", "NO", "NO_R", "officialStatus", "openPath"];
+  const lines = [header.join(",")];
+  for (const row of rows) {
+    const cells = [
+      row.excelRowNumber,
+      row.caseId,
+      row.matchKey?.Ref ?? "",
+      row.matchKey?.Tranche ?? "",
+      row.matchKey?.EB_RM ?? "",
+      row.matchKey?.NO ?? "",
+      row.matchKey?.NO_R ?? "",
+      row.officialStatus ?? "",
+      row.openPath ?? "/cases",
+    ].map((value) => `"${String(value).replace(/"/g, '""')}"`);
+    lines.push(cells.join(","));
+  }
+  const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = "eg-excel-blank-justifications.csv";
+  anchor.click();
+  URL.revokeObjectURL(url);
 }
 
 function EgTableUpdatePage() {
@@ -636,6 +694,110 @@ function EgTableUpdatePage() {
                         ))}
                       </TableBody>
                     </Table>
+                  )}
+                </section>
+
+                <section>
+                  <h2 className="font-medium mb-2">
+                    Decision conflicts to review
+                  </h2>
+                  <p className="text-sm text-muted-foreground mb-2">
+                    These decided cases still receive the Access wording. Official
+                    Approve or Reject is not changed. Review the list for awareness
+                    only — rows are not held back.
+                  </p>
+                  {preview.sample && (preview.sample.conflictsOmitted ?? 0) > 0 ? (
+                    <p className="text-sm text-muted-foreground mb-2">
+                      Showing {preview.sample.conflictsShown} of{" "}
+                      {preview.summary.decisionConflicts ?? preview.decisionConflicts?.length ?? 0}{" "}
+                      conflicts.
+                    </p>
+                  ) : null}
+                  {(preview.decisionConflicts?.length ?? 0) === 0 ? (
+                    <p className="text-sm text-muted-foreground">None.</p>
+                  ) : (
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Excel row</TableHead>
+                          <TableHead>Match key</TableHead>
+                          <TableHead>Official status</TableHead>
+                          <TableHead>Why it conflicts</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {(preview.decisionConflicts ?? []).map((row) => (
+                          <TableRow key={`conflict-${row.excelRowNumber}-${row.caseId}`}>
+                            <TableCell>{row.excelRowNumber}</TableCell>
+                            <TableCell>{matchKeyLabel(row.matchKey)}</TableCell>
+                            <TableCell>{row.officialStatus}</TableCell>
+                            <TableCell>{row.reasons.join("; ")}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  )}
+                </section>
+
+                <section>
+                  <h2 className="font-medium mb-2">
+                    Remaining blank justifications
+                  </h2>
+                  <p className="text-sm text-muted-foreground mb-2">
+                    After Access-then-official fill, these matched applications still
+                    have a blank justification. Fill them manually from Cases, or use
+                    the same Update EG from Excel path again once Access has real text.
+                  </p>
+                  {preview.sample && (preview.sample.blanksOmitted ?? 0) > 0 ? (
+                    <p className="text-sm text-muted-foreground mb-2">
+                      Showing {preview.sample.blanksShown} of{" "}
+                      {preview.summary.blankJustifications ?? preview.blankJustifications?.length ?? 0}{" "}
+                      blank justifications.
+                    </p>
+                  ) : null}
+                  {(preview.blankJustifications?.length ?? 0) === 0 ? (
+                    <p className="text-sm text-muted-foreground">None.</p>
+                  ) : (
+                    <>
+                      <div className="mb-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() =>
+                            downloadBlankJustificationsCsv(
+                              preview.blankJustifications ?? [],
+                            )
+                          }
+                        >
+                          Download blank list (CSV)
+                        </Button>
+                      </div>
+                      <Table>
+                        <TableHeader>
+                          <TableRow>
+                            <TableHead>Excel row</TableHead>
+                            <TableHead>Match key</TableHead>
+                            <TableHead>Open / fill</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {(preview.blankJustifications ?? []).map((row) => (
+                            <TableRow key={`blank-${row.excelRowNumber}-${row.caseId}`}>
+                              <TableCell>{row.excelRowNumber}</TableCell>
+                              <TableCell>{matchKeyLabel(row.matchKey)}</TableCell>
+                              <TableCell>
+                                <a
+                                  className="underline"
+                                  href={row.openPath || "/cases"}
+                                >
+                                  Open Cases and search {row.matchKey?.Ref || row.caseId}
+                                </a>
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </>
                   )}
                 </section>
 
