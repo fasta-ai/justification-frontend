@@ -14,6 +14,7 @@ import {
   Users,
   DatabaseZap,
   FileSpreadsheet,
+  FilePlus2,
 } from "lucide-react";
 import Image from "next/image";
 import Link from "next/link";
@@ -132,6 +133,21 @@ export function Sidebar({ mobileMenuOpen, setMobileMenuOpen }: SidebarProps) {
             }`}
           >
             <FileSpreadsheet className="w-5 h-5" />
+          </Link>
+
+          <Link
+            href="/official-case-import"
+            title="Create official cases from Access Excel"
+            aria-current={
+              pathname === "/official-case-import" ? "page" : undefined
+            }
+            className={`p-3 rounded-lg transition-colors ${
+              pathname === "/official-case-import"
+                ? "bg-primary text-primary-foreground"
+                : "hover:bg-accent text-foreground"
+            }`}
+          >
+            <FilePlus2 className="w-5 h-5" />
           </Link>
 
           {/* <Link
@@ -272,6 +288,22 @@ export function Sidebar({ mobileMenuOpen, setMobileMenuOpen }: SidebarProps) {
               >
                 <FileSpreadsheet className="w-4 h-4" />
                 Update EG forms from Excel
+              </Link>
+
+              <Link
+                href="/official-case-import"
+                aria-current={
+                  pathname === "/official-case-import" ? "page" : undefined
+                }
+                className={`w-full flex items-center gap-3 px-4 py-2 rounded-lg text-sm font-medium ${
+                  pathname === "/official-case-import"
+                    ? "bg-primary text-primary-foreground"
+                    : "hover:bg-accent text-foreground"
+                }`}
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                <FilePlus2 className="w-4 h-4" />
+                Create official cases from Access Excel
               </Link>
 
               {/* <Link
