@@ -72,7 +72,47 @@ const previewOk = {
       kind: "invalid",
     },
   ],
-  summary: { totalDataRows: 3, accepted: 1, unmatched: 1, issues: 1 },
+  decisionConflicts: [
+    {
+      excelRowNumber: 2,
+      caseId: "case-1001",
+      matchKey: {
+        Ref: "T12_SWD/RMB/I&TF/1001P",
+        Tranche: "T12",
+        EB_RM: "RMB",
+        NO: 1001,
+        NO_R: "P",
+      },
+      officialStatus: "rejected",
+      reasons: ["Access Q12a is Yes while the official status is rejected"],
+      accessQ12a: "Yes",
+      accessJustification: "Updated justification from Excel.",
+      officialJustification: "Old",
+    },
+  ],
+  blankJustifications: [
+    {
+      excelRowNumber: 5,
+      caseId: "case-1005",
+      matchKey: {
+        Ref: "T12_SWD/RMB/I&TF/1005P",
+        Tranche: "T12",
+        EB_RM: "RMB",
+        NO: 1005,
+        NO_R: "P",
+      },
+      officialStatus: "pending",
+      openPath: "/cases",
+    },
+  ],
+  summary: {
+    totalDataRows: 3,
+    accepted: 1,
+    unmatched: 1,
+    issues: 1,
+    decisionConflicts: 1,
+    blankJustifications: 1,
+  },
 };
 
 function jsonResponse(body: unknown, status = 200) {
@@ -160,6 +200,17 @@ describe("Update EG forms from Excel page", () => {
     expect(screen.getByText(/Updated justification from Excel/)).toBeInTheDocument();
     expect(screen.getByText(/will not be inserted/)).toBeInTheDocument();
     expect(screen.getByText(/not a valid Excel date/)).toBeInTheDocument();
+    expect(screen.getByText(/Decision conflicts to review/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Access Q12a is Yes while the official status is rejected/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Remaining blank justifications/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Download blank list/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Open Cases and search T12_SWD\/RMB\/I&TF\/1005P/i),
+    ).toBeInTheDocument();
     expect(
       fetchMock.mock.calls.some((call) =>
         String(call[0]).includes("/api/eg-excel-update/apply"),

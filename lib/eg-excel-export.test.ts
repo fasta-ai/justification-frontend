@@ -122,7 +122,78 @@ describe("buildEgFormRow", () => {
   it("uses rejected-case answers", () => {
     const r = buildEgFormRow({ ...approved, status: "rejected" });
     expect(r.Q12a).toBe("No");
-    expect(r.Q12f_RReject).toBe("");
+    // No rejection reason stored: exported as the "/" no-value marker.
+    expect(r.Q12f_RReject).toBe("/");
+  });
+  it("writes '/' for text columns with no value, but leaves dates, amounts and identity alone", () => {
+    const r = buildEgFormRow({
+      ...approved,
+      justification: "",
+      applicationData: {},
+      egData: {
+        ...approved.egData,
+        Staff2: "",
+        Staff2_Info: null,
+        D_PlnT_SWD: "",
+        SWD_Off_I: undefined,
+      },
+    });
+    expect(r.Staff2).toBe("/");
+    expect(r.Staff2_Info).toBe("/");
+    expect(r.SWD_Off_I).toBe("/");
+    expect(r.Q12b_Jus).toBe("/");
+    expect(r.Q12e_JCost).toBe("/");
+    expect(r.Q12g_JRem).toBe("/");
+    expect(r.Prof_Staff).toBe("/");
+    expect(r.No_Bene).toBe("/");
+    // Dates stay empty cells, the amount stays empty, identity untouched.
+    expect(r.D_PlnT_SWD).toBe("");
+    expect(r.D_EGF_ASWD).toBe("");
+    expect(r.Q12c_TotC).toBe("");
+    expect(r.NO).toBe(2001);
+    expect(r.Ref).toBe("T13_SWD/RMB/I&TF/T13/2001P");
+    // Real values are never replaced.
+    expect(r.Staff1).toBe("Keer Huang (Officer/ITA)");
+    expect(r.Q12a).toBe("Yes");
+  });
+  it("writes '/' for A_PA_Form text cells with no value, but leaves dates, amounts and identity alone", () => {
+    const r = buildPaFormRow({
+      ...approved,
+      createdAt: undefined,
+      applicationData: { PA_RefL: "Yes", PA_Cat: "17.1", PA_PName: "X" },
+    });
+    expect(r.PA_Brand).toBe("/");
+    expect(r.PA_Justify).toBe("/");
+    expect(r.PA_Elaborate).toBe("/");
+    expect(r.No_Elderly).toBe("/");
+    // Dates stay empty cells, the amount stays empty, identity untouched.
+    expect(r.DatEntry).toBe("");
+    expect(r.TotAmtR).toBe("");
+    expect(r.Ref).toBe("T13_SWD/RMB/I&TF/T13/2001P");
+    expect(r.NO).toBe(2001);
+    // Real values are never replaced.
+    expect(r.PA_Cat).toBe("17.1");
+    expect(r.PA_PName).toBe("X");
+  });
+  it("writes '/' for A_Record_Admin text cells with no value, but leaves dates and identity alone", () => {
+    const r = buildRecordAdminRow({ ...approved, createdAt: undefined });
+    expect(r.Rem_RA).toBe("/");
+    // Dates stay empty cells, identity / match keys untouched.
+    expect(r.D_EGF_Out).toBe("");
+    expect(r.DatEntry).toBe("");
+    expect(r.MRef).toBe("");
+    expect(r.SWD_Ref).toBe("SWD/RMB/I&TF/T13/2001P");
+    // Real values are never replaced.
+    expect(r.App_Type).toBe("1.2 RCHD");
+    expect(r.Recd_EGF).toBe("Yes");
+  });
+  it("treats a stored null as not stored, so the application form still fills the field", () => {
+    const r = buildEgFormRow({
+      ...approved,
+      egData: { ...approved.egData, Prof_Staff: null, No_Bene: null },
+    });
+    expect(r.Prof_Staff).toBe("No");
+    expect(r.No_Bene).toBe(30);
   });
   it("falls back to applicationData when the EG form has not stored the professional/beneficiary fields", () => {
     expect(row.Prof_Staff).toBe("No");
@@ -236,10 +307,10 @@ describe("buildRecordAdminRow on a case that is not decided", () => {
   const pending: Case = { ...approved, status: "pending" };
   const row = buildRecordAdminRow(pending);
 
-  it("leaves the unevidenced Yes defaults blank", () => {
-    expect(row.Recd_Quo).toBe("");
-    expect(row.Req_I_SWD_YN).toBe("");
-    expect(row.Req_RepSWD_YN).toBe("");
+  it("clears the unevidenced Yes defaults to the '/' no-value marker", () => {
+    expect(row.Recd_Quo).toBe("/");
+    expect(row.Req_I_SWD_YN).toBe("/");
+    expect(row.Req_RepSWD_YN).toBe("/");
   });
 
   it("keeps the flags that are checked against the case", () => {
@@ -410,11 +481,11 @@ describe("A_PA_Form when the application form was never extracted", () => {
     expect(row.PA_PName).toBe("HMS (EG)");
     expect(row.PA_Mod_No).toBe("HMS-9");
     expect(row.TotAmtR).toBe(12700);
-    // Only the application form holds these: not invented.
-    expect(row.PA_RefL).toBe("");
-    expect(row.PA_Cat).toBe("");
-    expect(row.PA_Brand).toBe("");
-    expect(row.PA_Justify).toBe("");
+    // Only the application form holds these: not invented, so "/" (no value).
+    expect(row.PA_RefL).toBe("/");
+    expect(row.PA_Cat).toBe("/");
+    expect(row.PA_Brand).toBe("/");
+    expect(row.PA_Justify).toBe("/");
   });
 
   it("falls back to the catalogue product name when the EG form has none", () => {

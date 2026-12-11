@@ -31,7 +31,9 @@
  *                  UNEVIDENCED_YES_COLUMNS.
  *
  * Dates are written as real Excel dates (the reference workbooks store serial
- * dates), everything else verbatim.
+ * dates), everything else verbatim. On all three sheets, a text or count
+ * column with no value is written as "/" (see the *_SLASH_WHEN_BLANK_COLUMNS
+ * constants); dates, money amounts and identity columns are left alone.
  */
 
 import type { Case } from "@/app/api/cases/types";
@@ -187,10 +189,59 @@ export function egThenApp(
   app: Record<string, unknown>,
   key: string,
 ): unknown {
-  if (Object.prototype.hasOwnProperty.call(eg, key) && eg[key] !== undefined) {
+  // A stored null/undefined is "not stored": fall through to the application
+  // form (an Excel update that had nothing for the field must not hide it).
+  if (
+    Object.prototype.hasOwnProperty.call(eg, key) &&
+    eg[key] !== undefined &&
+    eg[key] !== null
+  ) {
     return eg[key];
   }
   return app[key];
+}
+
+/**
+ * Columns that never get the "/" no-value marker, even when blank: the money
+ * amounts Access stores as numbers, and the identity / match-key columns the
+ * registers line rows up by (they are never blank anyway).
+ */
+const SLASH_WHEN_BLANK_EXCLUDED = new Set([
+  "TotAmtR", "Q12c_TotC",
+  "Ref", "Tranche", "EB_RM", "NO", "NO_R", "SWD_Ref", "App_No", "MRef",
+]);
+
+/**
+ * The text and count columns of a sheet that get "/" when the system holds no
+ * value (Argus, 11 Dec 2026: "Export from platform system to Access excel –
+ * need to change into '/' if no value or data"). Left out on purpose:
+ *   - date columns (D_ReqF_SWD, D_PlnT_SWD, D_EGF_ASWD, D_Entry, DatEntry, ...)
+ *     stay real Excel dates or empty cells so Access still reads them as dates;
+ *   - the money amounts TotAmtR / Q12c_TotC stay empty cells: Access never
+ *     holds "/" there (644 blanks and no "/" in the 11 Dec file);
+ *   - the identity / match-key columns stay untouched.
+ * Counts such as No_Elderly, No_Disable and No_Bene do get "/".
+ */
+function slashWhenBlankColumns(columns: readonly string[]): readonly string[] {
+  return columns.filter(
+    (c) => !DATE_COLUMNS.has(c) && !SLASH_WHEN_BLANK_EXCLUDED.has(c),
+  );
+}
+
+export const EG_SLASH_WHEN_BLANK_COLUMNS: readonly string[] =
+  slashWhenBlankColumns(EG_FORM_COLUMNS);
+export const PA_SLASH_WHEN_BLANK_COLUMNS: readonly string[] =
+  slashWhenBlankColumns(PA_FORM_COLUMNS);
+export const RECORD_ADMIN_SLASH_WHEN_BLANK_COLUMNS: readonly string[] =
+  slashWhenBlankColumns(RECORD_ADMIN_COLUMNS);
+
+function slashWhenBlank(row: ExportRow, columns: readonly string[]): ExportRow {
+  for (const col of columns) {
+    if (row[col] === "" || row[col] === undefined || row[col] === null) {
+      row[col] = "/";
+    }
+  }
+  return row;
 }
 
 /** A_EG_Form row: EG form + reviewer answers + professional/beneficiary block. */
@@ -199,7 +250,7 @@ export function buildEgFormRow(caseItem: Case): ExportRow {
   const defaults = deriveEgDefaults(caseItem);
   const egOr = (key: string) => pick(eg[key], defaults[key]);
   const staffOrBene = (key: string) => egThenApp(eg, app, key);
-  return finish(EG_FORM_COLUMNS, {
+  return slashWhenBlank(finish(EG_FORM_COLUMNS, {
     ...identity(caseItem),
     Staff1: eg.Staff1, Staff2: eg.Staff2,
     Staff1_Info: eg.Staff1_Info, Staff2_Info: eg.Staff2_Info,
@@ -222,7 +273,7 @@ export function buildEgFormRow(caseItem: Case): ExportRow {
     Q13a: egOr("Q13a"), Q13b: egOr("Q13b"),
     Remarks_EGF: pick(eg.Remarks_EGF) || "/",
     D_Entry: caseItem.createdAt,
-  });
+  }), EG_SLASH_WHEN_BLANK_COLUMNS);
 }
 
 /**
@@ -254,8 +305,9 @@ export function casesMissingApplicationData(cases: Case[]): Case[] {
  * rather than left blank: the product name and total cost (EG form, which
  * the officer confirmed) and the model (catalogue). Everything that only the
  * application form holds (PA_RefL, PA_Cat, PA_Brand, beneficiaries,
- * justification) stays blank — it is not on the case to export. The export
- * reports these cases so the reviewer can re-upload the application form.
+ * justification) is not on the case to export: those text cells get the "/"
+ * no-value marker. The export reports these cases so the reviewer can
+ * re-upload the application form.
  */
 export function buildPaFormRow(caseItem: Case): ExportRow {
   const { app, eg, cat } = sections(caseItem);
@@ -269,7 +321,7 @@ export function buildPaFormRow(caseItem: Case): ExportRow {
   }
   const appOr = (key: string) =>
     toExcelText(app[key]) !== "" ? app[key] : fallback[key];
-  return finish(PA_FORM_COLUMNS, {
+  return slashWhenBlank(finish(PA_FORM_COLUMNS, {
     ...identity(caseItem),
     PA_RefL: app.PA_RefL, PA_Cat: app.PA_Cat, PA_PName: appOr("PA_PName"),
     PA_Brand: app.PA_Brand, PA_Mod_No: appOr("PA_Mod_No"), TotAmtR: appOr("TotAmtR"),
@@ -279,7 +331,7 @@ export function buildPaFormRow(caseItem: Case): ExportRow {
     No_Bene: app.No_Bene, PA_Justify: app.PA_Justify,
     PA_Elaborate: app.PA_Elaborate,
     DatEntry: caseItem.createdAt,
-  });
+  }), PA_SLASH_WHEN_BLANK_COLUMNS);
 }
 
 /**
@@ -324,14 +376,19 @@ export function buildRecordAdminRow(caseItem: Case): ExportRow {
     DatEntry: caseItem.createdAt,
   });
   // Undecided rows only reached this register once it started covering the
-  // whole tranche. A blank cell reads as "not yet"; the default would read as
-  // a claim. A value the reviewer actually stored still wins.
+  // whole tranche. The default would read as a claim, so an unevidenced "Yes"
+  // is cleared here; on the way out the slash rule turns that blank into the
+  // client's "/" no-value marker (see RECORD_ADMIN_SLASH_WHEN_BLANK_COLUMNS).
+  // A value the reviewer actually stored still wins.
   if (!isDecidedCase(caseItem)) {
     for (const col of UNEVIDENCED_YES_COLUMNS) {
       values[col] = toExcelText(stored[col]);
     }
   }
-  return finish(RECORD_ADMIN_COLUMNS, values);
+  return slashWhenBlank(
+    finish(RECORD_ADMIN_COLUMNS, values),
+    RECORD_ADMIN_SLASH_WHEN_BLANK_COLUMNS,
+  );
 }
 
 export const EXPORTABLE_STATUSES = new Set<Case["status"]>(["approved", "rejected"]);
