@@ -122,7 +122,53 @@ describe("buildEgFormRow", () => {
   it("uses rejected-case answers", () => {
     const r = buildEgFormRow({ ...approved, status: "rejected" });
     expect(r.Q12a).toBe("No");
-    expect(r.Q12f_RReject).toBe("");
+    // No rejection reason stored: exported as the "/" no-value marker.
+    expect(r.Q12f_RReject).toBe("/");
+  });
+  it("writes '/' for text columns with no value, but leaves dates, amounts and identity alone", () => {
+    const r = buildEgFormRow({
+      ...approved,
+      justification: "",
+      applicationData: {},
+      egData: {
+        ...approved.egData,
+        Staff2: "",
+        Staff2_Info: null,
+        D_PlnT_SWD: "",
+        SWD_Off_I: undefined,
+      },
+    });
+    expect(r.Staff2).toBe("/");
+    expect(r.Staff2_Info).toBe("/");
+    expect(r.SWD_Off_I).toBe("/");
+    expect(r.Q12b_Jus).toBe("/");
+    expect(r.Q12e_JCost).toBe("/");
+    expect(r.Q12g_JRem).toBe("/");
+    expect(r.Prof_Staff).toBe("/");
+    expect(r.No_Bene).toBe("/");
+    // Dates stay empty cells, the amount stays empty, identity untouched.
+    expect(r.D_PlnT_SWD).toBe("");
+    expect(r.D_EGF_ASWD).toBe("");
+    expect(r.Q12c_TotC).toBe("");
+    expect(r.NO).toBe(2001);
+    expect(r.Ref).toBe("T13_SWD/RMB/I&TF/T13/2001P");
+    // Real values are never replaced.
+    expect(r.Staff1).toBe("Keer Huang (Officer/ITA)");
+    expect(r.Q12a).toBe("Yes");
+  });
+  it("does not turn A_PA_Form or A_Record_Admin blanks into '/'", () => {
+    const pa = buildPaFormRow({ ...approved, applicationData: { PA_PName: "X" } });
+    expect(pa.PA_Brand).toBe("");
+    const ra = buildRecordAdminRow(approved);
+    expect(ra.Rem_RA).toBe("");
+  });
+  it("treats a stored null as not stored, so the application form still fills the field", () => {
+    const r = buildEgFormRow({
+      ...approved,
+      egData: { ...approved.egData, Prof_Staff: null, No_Bene: null },
+    });
+    expect(r.Prof_Staff).toBe("No");
+    expect(r.No_Bene).toBe(30);
   });
   it("falls back to applicationData when the EG form has not stored the professional/beneficiary fields", () => {
     expect(row.Prof_Staff).toBe("No");

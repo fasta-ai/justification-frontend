@@ -31,7 +31,9 @@
  *                  UNEVIDENCED_YES_COLUMNS.
  *
  * Dates are written as real Excel dates (the reference workbooks store serial
- * dates), everything else verbatim.
+ * dates), everything else verbatim. In A_EG_Form only, a text column with no
+ * value is written as "/" (see EG_SLASH_WHEN_BLANK_COLUMNS); A_PA_Form and
+ * A_Record_Admin are unchanged.
  */
 
 import type { Case } from "@/app/api/cases/types";
@@ -187,10 +189,41 @@ export function egThenApp(
   app: Record<string, unknown>,
   key: string,
 ): unknown {
-  if (Object.prototype.hasOwnProperty.call(eg, key) && eg[key] !== undefined) {
+  // A stored null/undefined is "not stored": fall through to the application
+  // form (an Excel update that had nothing for the field must not hide it).
+  if (
+    Object.prototype.hasOwnProperty.call(eg, key) &&
+    eg[key] !== undefined &&
+    eg[key] !== null
+  ) {
     return eg[key];
   }
   return app[key];
+}
+
+/**
+ * A_EG_Form columns that get "/" when the system holds no value (Argus,
+ * 11 Dec 2026: "Export from platform system to Access excel – need to change
+ * into '/' if no value or data"). Left out on purpose:
+ *   - the case identity columns (Ref, Tranche, EB_RM, NO, NO_R) are never blank;
+ *   - date columns (D_ReqF_SWD, D_PlnT_SWD, D_EGF_ASWD, D_Entry) stay real
+ *     Excel dates or empty cells so Access still reads them as dates;
+ *   - Q12c_TotC is a money amount: Access never holds "/" there (644 blanks
+ *     and no "/" in the 11 Dec file), so it stays an empty cell.
+ */
+export const EG_SLASH_WHEN_BLANK_COLUMNS: readonly string[] = EG_FORM_COLUMNS.filter(
+  (c) =>
+    !["Ref", "Tranche", "EB_RM", "NO", "NO_R", "Q12c_TotC"].includes(c) &&
+    !DATE_COLUMNS.has(c),
+);
+
+function slashWhenBlank(row: ExportRow): ExportRow {
+  for (const col of EG_SLASH_WHEN_BLANK_COLUMNS) {
+    if (row[col] === "" || row[col] === undefined || row[col] === null) {
+      row[col] = "/";
+    }
+  }
+  return row;
 }
 
 /** A_EG_Form row: EG form + reviewer answers + professional/beneficiary block. */
@@ -199,7 +232,7 @@ export function buildEgFormRow(caseItem: Case): ExportRow {
   const defaults = deriveEgDefaults(caseItem);
   const egOr = (key: string) => pick(eg[key], defaults[key]);
   const staffOrBene = (key: string) => egThenApp(eg, app, key);
-  return finish(EG_FORM_COLUMNS, {
+  return slashWhenBlank(finish(EG_FORM_COLUMNS, {
     ...identity(caseItem),
     Staff1: eg.Staff1, Staff2: eg.Staff2,
     Staff1_Info: eg.Staff1_Info, Staff2_Info: eg.Staff2_Info,
@@ -222,7 +255,7 @@ export function buildEgFormRow(caseItem: Case): ExportRow {
     Q13a: egOr("Q13a"), Q13b: egOr("Q13b"),
     Remarks_EGF: pick(eg.Remarks_EGF) || "/",
     D_Entry: caseItem.createdAt,
-  });
+  }));
 }
 
 /**
