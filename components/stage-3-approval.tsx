@@ -94,6 +94,8 @@ import {
   type SimilarMatch,
 } from "@/hooks/use-similar-matches";
 import { useGetCases } from "@/hooks/use-get-cases";
+import { useCaseTranches } from "@/hooks/use-case-tranches";
+import { latestTranche } from "@/lib/cases-query";
 import { StaffSelect } from "@/components/staff-select";
 import { Q12aSelect, Q12fRejectSelect } from "@/components/eg-field-select";
 import {
@@ -511,14 +513,32 @@ export function Stage3Approval({ onBack }: Stage3ApprovalProps) {
   // Get current user
   const { user } = useAuth();
 
-  // Fetch cases from API filtered by userId
+  // Tranche scope. Loading every case at once (8,000+ across T2-T13) means
+  // tens of MB per refresh, so the list loads one tranche at a time. It starts
+  // on the latest tranche once the tranche list is known; "All Tranches" still
+  // works (it loads everything, as before) but is a deliberate choice.
+  const [trancheFilter, setTrancheFilter] = useState<string>("all");
+  const { tranches, isLoading: isLoadingTranches } = useCaseTranches();
+  const defaultTranche = useMemo(() => latestTranche(tranches), [tranches]);
+  const [trancheReady, setTrancheReady] = useState(false);
+  useEffect(() => {
+    if (trancheReady || isLoadingTranches) return;
+    // If the tranche list failed to load, fall back to loading everything.
+    if (defaultTranche) setTrancheFilter(defaultTranche);
+    setTrancheReady(true);
+  }, [trancheReady, isLoadingTranches, defaultTranche]);
+
+  // Fetch cases from the API for the selected tranche (all cases when "all")
   const {
     cases,
     setCases,
     isLoading: isLoadingCases,
     error: casesError,
     refetch: refetchCases,
-  } = useGetCases(user?.id ? { userId: user.id } : undefined);
+  } = useGetCases(
+    trancheFilter === "all" ? undefined : { tranche: trancheFilter },
+    { skip: !trancheReady },
+  );
 
   // Update case status and justification
   const { updateCaseStatus, isLoading: isUpdatingCase } = useUpdateCaseStatus();
@@ -533,7 +553,6 @@ export function Stage3Approval({ onBack }: Stage3ApprovalProps) {
   const [statusFilter, setStatusFilter] = useState<
     "all" | "pending" | "approved" | "rejected"
   >("pending");
-  const [trancheFilter, setTrancheFilter] = useState<string>("all");
   const [startDate, setStartDate] = useState<string>("");
   const [endDate, setEndDate] = useState<string>("");
   const [sortColumn, setSortColumn] = useState<string | null>(null);
@@ -683,13 +702,10 @@ export function Stage3Approval({ onBack }: Stage3ApprovalProps) {
   // what happens to be selected in the table. A_PA_Form and A_Record_Admin get
   // every case in the tranche (the second is a tracker — pending cases are the
   // point); A_EG_Form gets only the decided ones. exportCasesToExcel splits it.
-  const trancheCases = useMemo(
-    () =>
-      trancheFilter === "all"
-        ? cases
-        : cases.filter((c) => String(c.egData?.Tranche) === trancheFilter),
-    [cases, trancheFilter],
-  );
+  // The list is already loaded for the selected tranche (the server filters
+  // on it and returns every case of the tranche, not a page), so the export
+  // takes all of `cases` and cannot be cut short by paging.
+  const trancheCases = cases;
 
   const [isExportingExcel, setIsExportingExcel] = useState(false);
   const handleExportExcel = useCallback(async () => {
@@ -1754,11 +1770,9 @@ export function Stage3Approval({ onBack }: Stage3ApprovalProps) {
             }
           }
 
-          const trancheMatch =
-            trancheFilter === "all" ||
-            String(caseItem.egData?.Tranche) === trancheFilter;
-
-          return searchMatch && statusMatch && dateMatch && trancheMatch;
+          // The tranche filter is applied by the server (cases are loaded per
+          // tranche), so there is nothing left to match here.
+          return searchMatch && statusMatch && dateMatch;
         })
         .sort((a, b) => {
           if (!sortColumn) return 0;
@@ -1781,7 +1795,6 @@ export function Stage3Approval({ onBack }: Stage3ApprovalProps) {
       statusFilter,
       startDate,
       endDate,
-      trancheFilter,
       sortColumn,
       sortDirection,
       getSortValue,
@@ -2176,27 +2189,21 @@ export function Stage3Approval({ onBack }: Stage3ApprovalProps) {
                   </Select>
                   <Select
                     value={trancheFilter}
-                    onValueChange={setTrancheFilter}
+                    onValueChange={(value) => {
+                      // Cases are loaded per tranche, so a selection made in
+                      // the old tranche no longer refers to what is on screen.
+                      setTrancheFilter(value);
+                      clearSelection();
+                    }}
                   >
-                    <SelectTrigger className="w-32 h-9">
+                    <SelectTrigger className="w-40 h-9">
                       <SelectValue placeholder="Tranche" />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="all">All Tranches</SelectItem>
-                      {[
-                        ...new Set(
-                          cases
-                            .map((c) => c.egData?.Tranche)
-                            .filter(
-                              (t) => t !== undefined && t !== null && t !== "",
-                            ),
-                        ),
-                      ].map((tranche) => (
-                        <SelectItem
-                          key={String(tranche)}
-                          value={String(tranche)}
-                        >
-                          {tranche}
+                      {tranches.map((t) => (
+                        <SelectItem key={t.tranche} value={t.tranche}>
+                          {t.tranche} ({t.total.toLocaleString()})
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -2224,7 +2231,7 @@ export function Stage3Approval({ onBack }: Stage3ApprovalProps) {
                       setStartDate("");
                       setEndDate("");
                       setStatusFilter("pending");
-                      setTrancheFilter("all");
+                      setTrancheFilter(defaultTranche ?? "all");
                       clearSelection();
                       setGeneratedJustification("");
                       setPendingDecision(null);

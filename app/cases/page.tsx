@@ -5,7 +5,7 @@ import { Header } from "@/components/header";
 import { Sidebar } from "@/components/sidebar";
 import { ProtectedRoute } from "@/components/protected-route";
 import { useProductStore } from "@/lib/store";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 
 function CasesPage() {
   const { products, resetStore } = useProductStore();
@@ -27,7 +27,10 @@ function CasesPage() {
         />
 
         <main className="flex-1 px-4 py-8">
-          <CasesList />
+          {/* useSearchParams needs a Suspense boundary */}
+          <Suspense fallback={null}>
+            <CasesList />
+          </Suspense>
         </main>
 
         {/* Footer */}
