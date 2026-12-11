@@ -27,6 +27,9 @@ import { Header } from "@/components/header";
 import { Sidebar } from "@/components/sidebar";
 import { ProtectedRoute } from "@/components/protected-route";
 import { useGetCases } from "@/hooks/use-get-cases";
+import { useCaseTranches } from "@/hooks/use-case-tranches";
+import { latestTranche } from "@/lib/cases-query";
+import type { Case } from "@/app/api/cases/types";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -89,9 +92,55 @@ function EGUploadPage() {
   const router = useRouter();
   const { toast } = useToast();
 
-  const { cases, isLoading: casesLoading, refetch } = useGetCases();
+  // Case picker: one tranche at a time, 50 cases per page, searchable by case
+  // number. Loading every case (8,000+ after the T2-T12 import) into one
+  // dropdown was too heavy. Starts on the latest tranche.
+  const { tranches, isLoading: tranchesLoading } = useCaseTranches();
+  const defaultTranche = latestTranche(tranches);
+  const [pickerTranche, setPickerTranche] = useState<string>("all");
+  const [pickerReady, setPickerReady] = useState(false);
+  useEffect(() => {
+    if (pickerReady || tranchesLoading) return;
+    if (defaultTranche) setPickerTranche(defaultTranche);
+    setPickerReady(true);
+  }, [pickerReady, tranchesLoading, defaultTranche]);
 
-  const selectedCase = (cases ?? []).find((c) => c.id === selectedCaseId);
+  const [searchInput, setSearchInput] = useState("");
+  const [caseSearch, setCaseSearch] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setCaseSearch(searchInput.trim()), 350);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+  const [pickerPage, setPickerPage] = useState(1);
+  useEffect(() => {
+    setPickerPage(1);
+  }, [pickerTranche, caseSearch]);
+
+  const {
+    cases,
+    pagination,
+    isLoading: casesLoading,
+    refetch,
+  } = useGetCases(
+    {
+      ...(pickerTranche !== "all" ? { tranche: pickerTranche } : {}),
+      ...(caseSearch ? { caseNumber: caseSearch } : {}),
+      page: pickerPage,
+      pageSize: 50,
+      sortBy: "caseNumber",
+      sortDir: "desc",
+    },
+    { skip: !pickerReady },
+  );
+  const totalPages = pagination?.totalPages ?? 1;
+
+  // Keep the chosen case even when the picker moves to another page or
+  // tranche; refresh it from the list when the list has a newer copy.
+  const [pickedCase, setPickedCase] = useState<Case | null>(null);
+  const selectedCase = selectedCaseId
+    ? ((cases ?? []).find((c) => c.id === selectedCaseId) ??
+      (pickedCase?.id === selectedCaseId ? pickedCase : undefined))
+    : undefined;
 
   useEffect(() => {
     if (selectedCase) {
@@ -303,12 +352,51 @@ function EGUploadPage() {
                   <CardTitle className="text-base">1. Select Case</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-4">
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <Label className="text-xs text-muted-foreground">
+                        Tranche
+                      </Label>
+                      <Select
+                        value={pickerTranche}
+                        onValueChange={setPickerTranche}
+                        data-testid="tranche-select"
+                      >
+                        <SelectTrigger className="w-full" aria-label="Tranche">
+                          <SelectValue placeholder="Tranche" />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="all">All Tranches</SelectItem>
+                          {tranches.map((t) => (
+                            <SelectItem key={t.tranche} value={t.tranche}>
+                              {t.tranche} ({t.total.toLocaleString()})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label
+                        htmlFor="case-search"
+                        className="text-xs text-muted-foreground"
+                      >
+                        Search case number
+                      </Label>
+                      <Input
+                        id="case-search"
+                        data-testid="case-search"
+                        value={searchInput}
+                        onChange={(e) => setSearchInput(e.target.value)}
+                        placeholder="e.g. 1032P"
+                      />
+                    </div>
+                  </div>
                   {casesLoading ? (
                     <div className="flex items-center gap-2 text-muted-foreground" data-testid="cases-loading">
                       <Loader2 className="w-4 h-4 animate-spin" />
                       Loading cases...
                     </div>
-                  ) : (cases ?? []).length === 0 ? (
+                  ) : (cases ?? []).length === 0 && !selectedCase ? (
                     <p className="text-sm text-muted-foreground" data-testid="no-cases">No cases found.</p>
                   ) : (
                     <div className="space-y-3">
@@ -316,6 +404,9 @@ function EGUploadPage() {
                         value={selectedCaseId}
                         onValueChange={(value) => {
                           setSelectedCaseId(value);
+                          setPickedCase(
+                            (cases ?? []).find((c) => c.id === value) ?? null,
+                          );
                           setExtractedData(null);
                           setError(null);
                         }}
@@ -325,6 +416,15 @@ function EGUploadPage() {
                           <SelectValue placeholder="-- Select a case --" />
                         </SelectTrigger>
                         <SelectContent>
+                          {/* The chosen case stays listed after paging away */}
+                          {selectedCase &&
+                            !(cases ?? []).some(
+                              (c) => c.id === selectedCase.id,
+                            ) && (
+                              <SelectItem value={selectedCase.id}>
+                                {selectedCase.caseNumber} — {selectedCase.status}
+                              </SelectItem>
+                            )}
                           {(cases ?? []).map((c) => (
                             <SelectItem key={c.id} value={c.id}>
                               {c.caseNumber} — {c.status}
@@ -332,6 +432,39 @@ function EGUploadPage() {
                           ))}
                         </SelectContent>
                       </Select>
+
+                      {pagination && (
+                        <div
+                          className="flex items-center justify-between text-xs text-muted-foreground"
+                          data-testid="case-pager"
+                        >
+                          <span>
+                            {pagination.total.toLocaleString()} case
+                            {pagination.total === 1 ? "" : "s"} · page{" "}
+                            {pickerPage} of {totalPages}
+                          </span>
+                          <div className="flex gap-2">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={pickerPage <= 1}
+                              onClick={() => setPickerPage((p) => p - 1)}
+                            >
+                              Previous
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={pickerPage >= totalPages}
+                              onClick={() => setPickerPage((p) => p + 1)}
+                            >
+                              Next
+                            </Button>
+                          </div>
+                        </div>
+                      )}
 
                       {selectedCase && (
                         <div className="rounded-lg bg-muted p-3 space-y-1 text-sm">

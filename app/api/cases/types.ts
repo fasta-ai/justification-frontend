@@ -43,11 +43,40 @@ export interface CaseFilters {
   recdEG?: boolean;
   categoryId?: string;
   userId?: string;
+  /** Exact tranche label, e.g. "T8a". */
+  tranche?: string;
+  /** Paging. Leave both out to get every matching case (old behaviour). */
+  page?: number;
+  pageSize?: number;
+  sortBy?: "caseNumber" | "status" | "tranche" | "createdAt" | "updatedAt";
+  sortDir?: "asc" | "desc";
 }
 
-export interface GetCasesResponse {
+export interface CasePagination {
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface GetCasesResponse extends Partial<CasePagination> {
   success: boolean;
   cases?: Case[];
+  error?: string;
+}
+
+export interface TrancheSummary {
+  tranche: string;
+  total: number;
+  approved: number;
+  rejected: number;
+  pending: number;
+  other: number;
+}
+
+export interface GetTranchesResponse {
+  success: boolean;
+  tranches?: TrancheSummary[];
   error?: string;
 }
 

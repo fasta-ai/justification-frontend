@@ -29,11 +29,37 @@ let mockCases: Array<{
 }> = [];
 let mockCasesLoading = false;
 
+let mockPagination: {
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+} | null = null;
+const useGetCasesSpy = vi.fn();
 vi.mock("@/hooks/use-get-cases", () => ({
-  useGetCases: () => ({
-    cases: mockCases,
-    isLoading: mockCasesLoading,
-    refetch: mockRefetch,
+  useGetCases: (...args: unknown[]) => {
+    useGetCasesSpy(...args);
+    return {
+      cases: mockCases,
+      pagination: mockPagination,
+      isLoading: mockCasesLoading,
+      refetch: mockRefetch,
+    };
+  },
+}));
+
+let mockTranches: Array<{ tranche: string; total: number }> = [];
+vi.mock("@/hooks/use-case-tranches", () => ({
+  useCaseTranches: () => ({
+    tranches: mockTranches.map((t) => ({
+      approved: 0,
+      rejected: 0,
+      pending: 0,
+      other: 0,
+      ...t,
+    })),
+    isLoading: false,
+    error: null,
   }),
 }));
 
@@ -123,6 +149,8 @@ describe("EG Upload Page", () => {
       },
     ];
     mockCasesLoading = false;
+    mockPagination = null;
+    mockTranches = [];
   });
 
   describe("rendering", () => {
@@ -605,6 +633,78 @@ describe("EG Upload Page", () => {
       await user.click(backBtn);
 
       expect(mockBack).toHaveBeenCalled();
+    });
+  });
+
+  describe("case picker (tranche + paging)", () => {
+    const lastFilters = () =>
+      useGetCasesSpy.mock.calls[useGetCasesSpy.mock.calls.length - 1][0];
+    const lastOptions = () =>
+      useGetCasesSpy.mock.calls[useGetCasesSpy.mock.calls.length - 1][1];
+
+    it("loads one page of the latest tranche, not every case", async () => {
+      mockTranches = [
+        { tranche: "T8a", total: 582 },
+        { tranche: "T13", total: 628 },
+        { tranche: "T9b", total: 742 },
+      ];
+      render(<EGUploadPage />);
+      await waitFor(() =>
+        expect(lastFilters()).toMatchObject({
+          tranche: "T13",
+          page: 1,
+          pageSize: 50,
+        }),
+      );
+      expect(lastOptions()).toEqual({ skip: false });
+    });
+
+    it("searches by case number on the server", async () => {
+      const user = userEvent.setup();
+      render(<EGUploadPage />);
+      await user.type(screen.getByTestId("case-search"), "1032");
+      await waitFor(() =>
+        expect(lastFilters()).toMatchObject({ caseNumber: "1032", page: 1 }),
+      );
+    });
+
+    it("changes tranche from the tranche picker", async () => {
+      const user = userEvent.setup();
+      mockTranches = [
+        { tranche: "T8a", total: 582 },
+        { tranche: "T13", total: 628 },
+      ];
+      render(<EGUploadPage />);
+      await user.selectOptions(screen.getByTestId("tranche-select"), "T8a");
+      await waitFor(() =>
+        expect(lastFilters()).toMatchObject({ tranche: "T8a", page: 1 }),
+      );
+    });
+
+    it("pages with Next / Previous and shows the total", async () => {
+      const user = userEvent.setup();
+      mockPagination = { total: 628, page: 1, pageSize: 50, totalPages: 13 };
+      render(<EGUploadPage />);
+      expect(screen.getByTestId("case-pager")).toHaveTextContent(
+        "628 cases · page 1 of 13",
+      );
+      expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
+      await user.click(screen.getByRole("button", { name: "Next" }));
+      await waitFor(() => expect(lastFilters()).toMatchObject({ page: 2 }));
+    });
+
+    it("keeps the chosen case after the list moves to another page", async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(<EGUploadPage />);
+      await user.selectOptions(screen.getByTestId("case-select"), "case-1");
+      mockCases = [
+        { id: "case-9", caseNumber: "CASE-009", status: "pending" },
+      ];
+      rerender(<EGUploadPage />);
+      expect(
+        (screen.getByTestId("case-select") as HTMLSelectElement).value,
+      ).toBe("case-1");
+      expect(screen.getAllByText("CASE-001").length).toBeGreaterThan(0);
     });
   });
 });
